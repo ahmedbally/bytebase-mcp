@@ -25,7 +25,7 @@
     "auth:status": "node dist/auth.js --status",
     "auth:login": "node dist/auth.js --login",
     "auth:logout": "node dist/auth.js --logout",
-    "test": "node test/logic.test.mjs && node test/oauth.test.mjs && node test/hybrid.test.mjs && node test/policy.test.mjs",
+    "test": "node test/logic.test.mjs && node test/oauth.test.mjs && node test/hybrid.test.mjs && node test/policy.test.mjs && node test/tools.test.mjs",
     "typecheck": "tsc --noEmit",
     "auth:session": "node dist/auth.js --session",
     "sync-tools": "node scripts/sync-tools.mjs",

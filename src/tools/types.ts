@@ -32,7 +32,7 @@ export type Toolset =
   | 'admin'
   | 'audit';
 
-export const DEFAULT_TOOLSETS: Toolset[] = ['core', 'changes'];
+export const DEFAULT_TOOLSETS: Toolset[] = ['core', 'changes', 'schema'];
 export const ALL_TOOLSETS: Toolset[] = ['core', 'changes', 'rollout', 'review', 'schema', 'releases', 'sql', 'access', 'admin', 'audit'];
 
 export interface TextResult {

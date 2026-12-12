@@ -16,9 +16,14 @@ import { defineTool, fail, ok, PLAN_NAME_RE, type ServerConfig, type ToolDef } f
 
 const principalOf = (u: { name?: string; email?: string }) => (u.email ? `users/${u.email}` : (u.name ?? ''));
 
-/** Untrusted text for a confirmation form: one line, no control characters, capped, quoted. */
-export const untrusted = (s: string | undefined, max = 200) =>
-  JSON.stringify((s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim().slice(0, max));
+/** Text others wrote, made safe for a form: one line, no control characters. */
+export const oneLine = (s: string | undefined) => (s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
+
+/** Untrusted text for display only (e.g. an issue title): one line, capped, quoted. */
+export const untrusted = (s: string | undefined, max = 200) => {
+  const t = oneLine(s);
+  return JSON.stringify(t.length > max ? `${t.slice(0, max)}…` : t);
+};
 
 /** Issue types Bytebase's own decide_issue accepts (role grants are refused there too). */
 const DECIDABLE = new Set(['DATABASE_CHANGE', 'ACCESS_GRANT']);
@@ -37,11 +42,13 @@ export function reviewTools(cfg: ServerConfig): ToolDef[] {
     input: {
       ...issueInput,
       decision: z.enum(['approve', 'reject']),
-      comment: z.string().max(2000).optional().describe('Reason / review comment (required to reject).'),
+      comment: z.string().max(1000).optional().describe('Reason / review comment (required to reject), one line, max 1000 characters.'),
     },
     handler: async (a: { issue: string; project?: string; decision: 'approve' | 'reject'; comment?: string }, ctx) => {
       const name = await resolveIssue(ctx.catalog, a.issue, a.project);
-      if (a.decision === 'reject' && !a.comment?.trim()) return fail('A rejection needs a comment saying why.');
+      // The comment is submitted exactly as shown in the form.
+      const userComment = oneLine(a.comment);
+      if (a.decision === 'reject' && !userComment) return fail('A rejection needs a comment saying why.');
       const [c, me] = await Promise.all([loadIssueContext(ctx.client, name), ctx.client.currentUser()]);
       const appr = approvalState(c.issue, c.plan);
       if (a.decision === 'approve' && c.issue.creator && c.issue.creator === principalOf(me)) {
@@ -61,10 +68,10 @@ export function reviewTools(cfg: ServerConfig): ToolDef[] {
         `checks: ${checks.errors.length} error(s), ${checks.warnings.length} warning(s)`,
         issueUrl(cfg.baseUrl, name),
         `title (written by ${c.issue.creator ?? 'unknown'}): ${untrusted(c.issue.title)}`,
-        a.comment ? `your comment: ${untrusted(a.comment, 500)}` : '',
+        userComment ? `your comment (submitted as is): ${JSON.stringify(userComment)}` : '',
       ].filter(Boolean).join('\n');
       // Bound to the issue's state: if it changes before the answer, the token no longer matches.
-      const go = await ctx.confirm(summary, { name, decision: a.decision, at: (c.issue as { updateTime?: string }).updateTime, approvers: c.issue.approvers });
+      const go = await ctx.confirm(summary, { name, decision: a.decision, comment: userComment, at: (c.issue as { updateTime?: string }).updateTime, approvers: c.issue.approvers });
       if (!go.ok) return fail(go.text);
       const method = a.decision === 'approve' ? 'IssueService/ApproveIssue' : 'IssueService/RejectIssue';
       // Re-read: refuse if the issue moved on while the user was deciding.
@@ -73,7 +80,7 @@ export function reviewTools(cfg: ServerConfig): ToolDef[] {
         return fail('The issue changed while you were deciding; look at it again (bytebase_get_issue) and retry.');
       }
       const note = 'Decided over MCP; the decision was confirmed in the MCP client.';
-      const updated = await ctx.client.rpc<typeof c.issue>(method, { name, comment: a.comment?.trim() ? `${note}\n\n${a.comment.trim()}` : note });
+      const updated = await ctx.client.rpc<typeof c.issue>(method, { name, comment: userComment ? `${note}\n\n${userComment}` : note });
       return ok({ issue: name, decision: a.decision, approval: approvalState(updated, c.plan) });
     },
   });

@@ -226,6 +226,9 @@ export class BytebaseClient {
         `  npm run auth -- --session (browser session for the native tools)`
       );
     }
+    if (status === 403 && /\bfeature\b.*\b(upgrade|plan|license|subscription)\b/i.test(base)) {
+      return `${base}\n\nThis needs a higher Bytebase plan (license), not a different permission.`;
+    }
     if (status === 403) {
       return `${base}\n\nThe token's identity lacks the required permission. Note that project-scoped members cannot call workspace-wide list APIs (use the *_search variants, which this server already prefers).`;
     }
