@@ -95,7 +95,11 @@ if (scenario === 'oauth-new') {
   });
   check('elicitation relayed to the client', elicitations.length > 0, `${elicitations.length} form(s); result: ${text(w).slice(0, 140).replace(/\s+/g, ' ')}`);
 } else {
-  check('native tools listed', native.length === 14, `${native.length}`);
+  // The 0.2/0.3 tools stay, by name, in the default toolsets.
+  const legacy = ['whoami', 'list_projects', 'list_databases', 'search_tables', 'describe_table', 'query', 'query_history', 'list_issues',
+    'create_plan', 'get_plan', 'update_plan', 'list_issue_labels', 'submit_plan_for_review', 'close_plan'].map((n) => `bytebase_${n}`);
+  const names = new Set(native.map((t) => t.name ?? t));
+  check('native tools listed (0.3 tools kept)', legacy.every((n) => names.has(n)), `${native.length}`);
   const p = await client.callTool({ name: 'bytebase_list_projects', arguments: {} });
   check('bytebase_list_projects works', !p.isError, text(p).slice(0, 120).replace(/\s+/g, ' '));
   const nq = await client.callTool({

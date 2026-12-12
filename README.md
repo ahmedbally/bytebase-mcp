@@ -68,26 +68,42 @@ The login prints a URL; open it in any browser, approve, and the loopback listen
 }
 ```
 
-## Native tools (14)
+## Native tools
 
-| Tool | Description |
-|------|-------------|
-| `bytebase_whoami` | Identity, server version, token life, visible projects — run first when debugging auth |
-| `bytebase_list_projects` | Projects the identity can see |
-| `bytebase_list_databases` | Databases with instance/engine/environment (the `ref` feeds other tools) |
-| `bytebase_search_tables` | Find tables by name/column (~1000-table prod DBs) |
-| `bytebase_describe_table` | Columns, indexes, foreign keys |
-| `bytebase_query` | SQL through the SQL Editor — read-only by default (SELECT/WITH/SHOW/DESCRIBE/EXPLAIN), routed to the read-only replica when one exists; write SQL requires `BYTEBASE_ALLOW_WRITE=true` |
-| `bytebase_query_history` | Recent queries recorded by Bytebase |
-| `bytebase_list_issues` | Schema/data change issues with approval status |
-| `bytebase_create_plan` | Draft a SQL change plan (Sheet + Plan) — **no SQL runs** until a human approves |
-| `bytebase_get_plan` | Plan details incl. decoded SQL |
-| `bytebase_update_plan` | Edit title/description/SQL of a draft or in-review plan |
-| `bytebase_list_issue_labels` | Labels a project requires on review issues |
-| `bytebase_submit_plan_for_review` | Open the review Issue — starts the approval workflow |
-| `bytebase_close_plan` | Cancel a draft or its open review issue (refuses after rollout starts) |
+Which tools are listed depends on the connected version (from `data/compat.json`: every RPC of each release since 3.20.0), on the toolsets you enable, and on the policy below. A tool whose RPCs the version lacks is hidden and says which release adds it.
 
-**Write safety:** `bytebase_query` blocks writes by default; the plan workflow is the write route — it creates a reviewable proposal that only executes after human approval in the Bytebase UI.
+**core** (always): `whoami`, `list_projects`, `list_databases`, `search_tables`, `describe_table`, `query` (read-only by default), `query_history`, `api_search` / `api_call` (the whole API for the connected version, each operation gated by Bytebase's own class).
+
+**changes** (default): `list_issues`, `create_plan`, `get_plan`, `update_plan`, `list_issue_labels`, `submit_plan_for_review`, `close_plan`, `list_plans`, `get_issue` (approval steps, who can approve next, check errors, rollout), `why_blocked`, `ship_change` (plan → wait for checks → review issue, stopping on errors).
+
+**schema** (default): `schema_drift` (live schema vs the last Bytebase change), `schema_compare` (two databases), `change_impact` (sizes, indexes, foreign keys pointing in, dependent views/functions, recent changes, open issues).
+
+**rollout** (opt-in): `get_rollout`, `watch_rollout` (progress), `task_log` (the failing statement's error), `run_tasks`, `skip_tasks`, `cancel_tasks`.
+
+**review** (opt-in): `decide_issue` (approve/reject: form-confirmed only, never your own issue), `comment_issue`, `rerun_plan_checks`.
+
+**access** (opt-in): `who_can_access`, `list_access_grants`, `request_access`, `revoke_access_grant`, `set_jit_access`, `list_masking_exemptions`, `grant_masking_exemption`, `revoke_masking_exemption`.
+
+**admin** / **audit** (opt-in, need `BYTEBASE_ALLOW_ADMIN`): `list_roles`, `save_custom_role`, `list_users`, `search_audit_logs`.
+
+All names are prefixed `bytebase_`. Enable with `BYTEBASE_TOOLSETS=+rollout,+review` (adds to the default), a full list, or `all`. Access grants, masking, custom roles and approval flows are Bytebase Enterprise features (full audit is Team+); on other plans Bytebase answers with a license error, which the tool reports as such.
+
+### Policy
+
+Every tool's tier comes from the RPCs it calls, using Bytebase's own per-RPC agent classification (`mcp_method_class`), so it applies the same rules Bytebase's `/mcp` does even when the token bypasses `/mcp`:
+
+| Tier | From | Needs |
+|---|---|---|
+| read | READ RPCs | — |
+| draft | plan/issue drafting (humans review before anything runs) | workspace MCP ceiling not READ_ONLY |
+| write | WRITE RPCs | `BYTEBASE_ALLOW_CHANGES=true`, ceiling READ_WRITE (or a version without one) |
+| admin | EXCLUDED RPCs | `BYTEBASE_ALLOW_ADMIN=true` (+ `ALLOW_CHANGES` to modify) |
+| never | FORBIDDEN or unclassified RPCs | — |
+
+- The workspace MCP ceiling (*Integration > MCP > Access policy*) is read live; DISABLED turns everything but `whoami` off. If it can't be read on 3.22+, READ_ONLY is assumed.
+- Changes are confirmed: through a form when the client supports elicitation, otherwise the first call returns a preview and a `confirm_token` bound to the exact arguments (and resolved state, e.g. the tasks to run), single use, 5 minutes.
+- What Bytebase only accepts with a signed user confirmation (approve/reject, JIT, masking exemptions) is form-only here too. The request shapes follow Bytebase's own MCP tools.
+- Instance tools get the same package defaults: write tools are hidden unless changes are allowed, and `query_database` / `call_api` SQL goes through the read-only guard unless `BYTEBASE_ALLOW_WRITE`.
 
 ## Instance tools
 
@@ -105,8 +121,11 @@ All configuration is environment-driven — nothing site-specific is bundled.
 | `BYTEBASE_URL` | — | Instance base URL (required) |
 | `BYTEBASE_MCP_HOME` | `~/.config/bytebase-mcp` | Token file location |
 | `BYTEBASE_CALLBACK_PORT` | `51789` | Loopback OAuth redirect port |
-| `BYTEBASE_ALLOW_WRITE` | unset | Allow write SQL in `bytebase_query` |
-| `BYTEBASE_TOOLS` | `all` | `all`, `native` or `instance` |
+| `BYTEBASE_ALLOW_WRITE` | unset | Allow write SQL in `bytebase_query`, `api_call` and the instance's `query_database` |
+| `BYTEBASE_ALLOW_CHANGES` | unset | Allow WRITE-class operations (run tasks, approve, access changes), each confirmed |
+| `BYTEBASE_ALLOW_ADMIN` | unset | Allow EXCLUDED-class (workspace administration) operations |
+| `BYTEBASE_TOOLSETS` | `core,changes,schema` | Native toolsets; `+x` adds, `all` for every one |
+| `BYTEBASE_TOOLS` | `all` | Tool sources: `all`, `native` or `instance` |
 | `BYTEBASE_API_TOKEN`, `BYTEBASE_SERVICE_ACCOUNT` / `BYTEBASE_SERVICE_KEY`, `BYTEBASE_EMAIL` / `BYTEBASE_PASSWORD` | — | API token for the native tools (see above) |
 | `BYTEBASE_CHROME_PATH` / `BYTEBASE_CHROME_PROFILE` / `BYTEBASE_CHROME_DEBUG_PORT` | auto / `<home>/chrome-profile` / `9333` | Browser session sign-in |
 | `BYTEBASE_DEFAULT_LIMIT` / `BYTEBASE_MAX_LIMIT` | 200 / 5000 | Row caps |

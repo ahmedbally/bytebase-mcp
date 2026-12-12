@@ -1,7 +1,7 @@
 {
   "name": "bytebase-mcp",
-  "version": "0.3.0",
-  "description": "MCP server for Bytebase: its own SQL Editor, schema catalog and change-plan tools, plus every tool your Bytebase instance's built-in MCP server offers, with OAuth 2.1 (PKCE) and multi-process-safe token rotation.",
+  "version": "1.0.0",
+  "description": "MCP server for Bytebase: version-aware tools for SQL, schema, change plans, reviews, rollouts and access, gated by Bytebase's own agent classification",
   "type": "module",
   "bin": {
     "bytebase-mcp": "dist/index.js"
