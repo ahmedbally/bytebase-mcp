@@ -116,7 +116,8 @@ interface Resolved {
   def: ToolDef;
   tier: Tier;
   mutating: boolean;
-  confirmMode: 'none' | 'preview-or-form' | 'form-only';
+  /** Who confirms: the host before the handler, the handler itself, or nobody. */
+  confirmMode: 'none' | 'preview-or-form' | 'form-only' | 'custom' | 'custom-form-only';
 }
 
 export class ToolHost {
@@ -146,12 +147,15 @@ export class ToolHost {
       const mutating =
         def.mutating ?? required.some((spec) => spec.split('|').some((m) => isMutatingMethod(m)));
       const needsConfirm = def.confirm !== 'none' && mutating && (tier === 'write' || tier === 'admin');
-      this.native.set(def.name, {
-        def,
-        tier,
-        mutating,
-        confirmMode: !needsConfirm ? 'none' : def.confirm === 'form-only' ? 'form-only' : 'preview-or-form',
-      });
+      const confirmMode: Resolved['confirmMode'] =
+        def.confirm === 'custom' || def.confirm === 'custom-form-only'
+          ? def.confirm
+          : !needsConfirm
+            ? 'none'
+            : def.confirm === 'form-only'
+              ? 'form-only'
+              : 'preview-or-form';
+      this.native.set(def.name, { def, tier, mutating, confirmMode });
     }
   }
 
@@ -293,17 +297,24 @@ export class ToolHost {
         const ceiling = await this.opts.info.getCeiling().catch(() => 'NONE' as Ceiling);
         const why = await this.refusal(r, ceiling);
         if (why) return errorResult(why);
-        const shape = r.confirmMode === 'preview-or-form' ? { ...r.def.input, confirm_token: z.string().optional() } : r.def.input;
+        const shape = this.takesToken(r) ? { ...r.def.input, confirm_token: z.string().optional() } : r.def.input;
         const parsed = z.object(shape).safeParse(args);
         if (!parsed.success) return errorResult(`Invalid arguments for ${name}: ${parsed.error.message}`);
 
         const elicit: Elicit | undefined = this.elicitation
           ? (params) => this.server.elicitInput(params as never, { signal: extra.signal, timeout: 30 * 60_000 }) as never
           : undefined;
-        const confirm = (summary: string) =>
-          confirmChange({ tool: name, args, summary, elicit, mode: r.confirmMode === 'form-only' ? 'form-only' : 'preview-or-form' });
+        const formOnly = r.confirmMode === 'form-only' || r.confirmMode === 'custom-form-only';
+        const confirm = (summary: string, bind?: unknown) =>
+          confirmChange({
+            tool: name,
+            args: bind === undefined ? args : { ...args, __bound: bind },
+            summary,
+            elicit,
+            mode: formOnly ? 'form-only' : 'preview-or-form',
+          });
 
-        if (r.confirmMode !== 'none') {
+        if (r.confirmMode === 'preview-or-form' || r.confirmMode === 'form-only') {
           const summary = `${r.def.title}\n${JSON.stringify(Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'confirm_token')), null, 2)}`;
           const outcome = await confirm(summary);
           if (!outcome.ok) return { content: [{ type: 'text', text: outcome.text }], isError: !/^PREVIEW/.test(outcome.text) };
@@ -373,8 +384,12 @@ export class ToolHost {
     });
   }
 
+  private takesToken(r: Resolved): boolean {
+    return (r.confirmMode === 'preview-or-form' || r.confirmMode === 'custom') && !('confirm_token' in r.def.input);
+  }
+
   private describe(r: Resolved): Tool {
-    const shape = r.confirmMode === 'preview-or-form'
+    const shape = this.takesToken(r)
       ? {
           ...r.def.input,
           confirm_token: z

@@ -66,8 +66,12 @@ export interface ToolContext {
   /** Form elicitation, when the client supports it. */
   elicit?: Elicit;
   instance?: InstanceTools;
-  /** Asks the user to confirm a change (form, or preview + confirm_token). */
-  confirm: (summary: string) => Promise<{ ok: true } | { ok: false; text: string }>;
+  /**
+   * Asks the user to confirm a change (form, or preview + confirm_token).
+   * `bind` is extra state the confirmation must match (e.g. resolved task
+   * names), so a token issued for one preview cannot run a different change.
+   */
+  confirm: (summary: string, bind?: unknown) => Promise<{ ok: true } | { ok: false; text: string }>;
 }
 
 export interface ToolDef<A = any> {
@@ -81,8 +85,14 @@ export interface ToolDef<A = any> {
   tier?: Tier;
   /** Overrides the derived "does this change something" (drives confirmation). */
   mutating?: boolean;
-  /** 'form-only': refuse without form elicitation (approve/reject, as Bytebase does). */
-  confirm?: 'auto' | 'form-only' | 'none';
+  /**
+   * How a change is confirmed. 'auto' (default for changes): the host previews
+   * the arguments before the handler runs. 'form-only': same, but refused
+   * without form elicitation (approve/reject, as Bytebase does). 'custom' /
+   * 'custom-form-only': the handler calls ctx.confirm itself with a precise
+   * preview (e.g. the exact tasks it resolved). 'none': no confirmation.
+   */
+  confirm?: 'auto' | 'form-only' | 'custom' | 'custom-form-only' | 'none';
   /** Hidden when the instance's own MCP serves this tool (Bytebase governs it there). */
   coveredByInstance?: string;
   /** Offered even when the workspace MCP ceiling is DISABLED (identity check). */

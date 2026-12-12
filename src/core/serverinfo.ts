@@ -19,6 +19,7 @@ export type Ceiling = 'DISABLED' | 'READ_ONLY' | 'READ_WRITE' | 'NONE';
 
 interface ActuatorInfo {
   version?: string;
+  workspace?: string;
   mcpSetting?: { capability?: string };
 }
 
@@ -26,6 +27,8 @@ const CEILING_TTL_MS = 30_000;
 
 export class ServerInfo {
   version?: string;
+  /** workspaces/<id> (from the actuator), for workspace-level IAM. */
+  workspace?: string;
   private ceiling?: { value: Ceiling; at: number };
 
   constructor(
@@ -45,6 +48,14 @@ export class ServerInfo {
     } catch {
       return undefined;
     }
+  }
+
+  /** The workspace resource name, fetched over the authenticated RPC if needed. */
+  async getWorkspace(): Promise<string | undefined> {
+    if (this.workspace) return this.workspace;
+    const info = await this.client.rpc<ActuatorInfo>('ActuatorService/GetActuatorInfo', {}).catch(() => undefined);
+    if (info) this.remember(info);
+    return this.workspace;
   }
 
   /** Detects the version once (and records it for version-aware calls). */
@@ -72,6 +83,7 @@ export class ServerInfo {
   }
 
   private remember(info: ActuatorInfo): void {
+    if (info.workspace) this.workspace = info.workspace;
     const cap = info.mcpSetting?.capability;
     const value: Ceiling =
       cap === 'DISABLED' || cap === 'READ_ONLY' || cap === 'READ_WRITE' ? cap : this.unreadableCeiling();
