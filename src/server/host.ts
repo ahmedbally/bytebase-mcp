@@ -44,6 +44,7 @@ import {
   callApiTier,
   decide,
   instanceToolTier,
+  instanceCallApiRefusal,
   isMutatingMethod,
   normalizeOperation,
   SQL_METHODS,
@@ -262,7 +263,9 @@ export class ToolHost {
         for (const r of this.native.values()) {
           if (!this.opts.toolsets.has(r.def.toolset)) continue;
           if (r.def.coveredByInstance && instanceNames.has(r.def.coveredByInstance) && !this.instanceTool(r.def.coveredByInstance)) {
-            continue; // the instance serves it, governed by Bytebase
+            // The instance serves it, governed by Bytebase: list that one. A
+            // direct call still runs the native tool, with the same guards.
+            continue;
           }
           if (await this.refusal(r, ceiling)) continue;
           tools.push(this.describe(r));
@@ -351,6 +354,8 @@ export class ToolHost {
         const operation = normalizeOperation(args.operationId);
         const tier = callApiTier(operation);
         if (tier === 'never') return errorResult(`${operation || 'That operation'} is not available to agents.`);
+        const ungoverned = instanceCallApiRefusal(operation, this.opts.info.version ?? this.upstream.serverVersion);
+        if (ungoverned) return errorResult(ungoverned);
         const d = decide(tier, isMutatingMethod(operation), 'NONE', this.opts.cfg);
         if (!d.ok) return errorResult(d.reason);
         if (SQL_METHODS.has(operation) && !this.opts.cfg.allowWriteSql) {

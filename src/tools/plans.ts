@@ -366,8 +366,8 @@ export function planTools(cfg: ServerConfig): ToolDef[] {
     title: 'Bytebase: submit a plan for review',
       description:
         'Open a review Issue for a Plan created with bytebase_create_plan. This is the step that actually ' +
-        'starts the approval workflow — once approved and its checks pass, Bytebase creates the rollout and ' +
-        'runs the SQL. Do not call this unless the user has confirmed the plan is ready to go out for review. ' +
+        'starts the change: Bytebase\'s approval flow and rollout policy decide when the SQL runs — immediately, ' +
+        'if the project needs no approval and rolls out automatically. Do not call this unless the user has confirmed the plan is ready to go out for review. ' +
         'If the project defines issue labels (check with bytebase_list_issue_labels first), ask the user which ' +
         'ones to attach instead of guessing.',
       input: {
@@ -399,7 +399,7 @@ export function planTools(cfg: ServerConfig): ToolDef[] {
         title: issue.title,
         status: issue.status,
         url: `${cfg.baseUrl}/projects/${projectId}/issues/${issueId}`,
-        note: 'Review/approval now proceeds in Bytebase. Bytebase creates the rollout automatically once all checks pass and the issue is approved.',
+        note: 'Review/approval now proceeds in Bytebase; when the SQL runs depends on its approval flow and rollout policy (check with bytebase_get_issue).',
       });
     };
       return (run as (a: unknown) => Promise<TextResult>)(args);

@@ -70,7 +70,7 @@ export function exemptionCondition(o: {
   return parts.join(' && ');
 }
 
-const MEMBER_RE = /^(user|group|serviceAccount|workloadIdentity):\S+/;
+const MEMBER_RE = /^(user|group|serviceAccount|workloadIdentity):[A-Za-z0-9._%+@-]+$/;
 
 type Exemption = { members?: string[]; condition?: { expression?: string; description?: string } };
 
@@ -83,6 +83,15 @@ async function readExemptions(ctx: ToolContext, project: string): Promise<{ name
     if (err instanceof BytebaseError && (err.httpStatus === 404 || err.code === 'not_found')) return { name, exemptions: [] };
     throw err;
   }
+}
+
+/** Fingerprint of the policy as read, to refuse a write if it changed after the user confirmed. */
+const fingerprint = (e: Exemption[]) => JSON.stringify(e.map((x) => [x.members ?? [], x.condition?.expression ?? '', x.condition?.description ?? '']));
+
+/** Re-read just before writing; refuse if someone changed the policy since the preview. */
+async function rereadUnchanged(ctx: ToolContext, project: string, seen: Exemption[]): Promise<Exemption[] | undefined> {
+  const fresh = await readExemptions(ctx, project);
+  return fingerprint(fresh.exemptions) === fingerprint(seen) ? fresh.exemptions : undefined;
 }
 
 async function writeExemptions(ctx: ToolContext, name: string, exemptions: Exemption[]) {
@@ -327,15 +336,17 @@ export function accessTools(cfg: ServerConfig): ToolDef[] {
       }
       const expression = exemptionCondition({ expireTime: a.expireTime, database: dbName, schema: a.schema, table: a.table, columns: a.columns });
       const { name, exemptions } = await readExemptions(ctx, p.name);
-      const scope = dbName ? [dbName, a.schema, a.table, a.columns?.join(',')].filter(Boolean).join(' / ') : 'every database in the project';
+      const scope = dbName ? JSON.stringify({ database: dbName, schema: a.schema, table: a.table, columns: a.columns }) : 'every database in the project';
       const reason = oneLine(a.reason); // recorded exactly as shown
       const go = await ctx.confirm(
-        [`GRANT masking exemption in ${p.name}`, `member: ${a.member}`, `scope: ${scope}`, `until: ${a.expireTime ?? 'no expiry'}`, `condition: ${expression || '(none — all data)'}`, reason ? `reason (recorded as is): ${JSON.stringify(reason)}` : ''].filter(Boolean).join('\n'),
-        { name, expression, member: a.member, reason, existing: exemptions.length },
+        [`GRANT masking exemption in ${p.name}`, `member: ${JSON.stringify(a.member)}`, `scope: ${scope}`, `until: ${a.expireTime ?? 'no expiry'}`, `condition: ${expression ? JSON.stringify(expression) : '(none — all data)'}`, reason ? `reason (recorded as is): ${JSON.stringify(reason)}` : ''].filter(Boolean).join('\n'),
+        { name, expression, member: a.member, reason, policy: fingerprint(exemptions) },
       );
       if (!go.ok) return fail(go.text);
-      exemptions.push({ members: [a.member], condition: { expression, ...(reason ? { description: reason } : {}) } });
-      await writeExemptions(ctx, name, exemptions);
+      const fresh = await rereadUnchanged(ctx, p.name, exemptions);
+      if (!fresh) return fail('The masking exemption policy changed after the preview; nothing was written. Look again and retry.');
+      fresh.push({ members: [a.member], condition: { expression, ...(reason ? { description: reason } : {}) } });
+      await writeExemptions(ctx, name, fresh);
       return ok({ project: p.name, member: a.member, condition: expression, note: 'Revoke with bytebase_revoke_masking_exemption using this exact condition.' });
     },
   });
@@ -364,8 +375,12 @@ export function accessTools(cfg: ServerConfig): ToolDef[] {
         const held = exemptions.filter((e) => (e.members ?? []).includes(a.member)).map((e) => e.condition?.expression ?? '');
         return fail(`${a.member} has no exemption with that condition.${held.length ? ` Their conditions: ${JSON.stringify(held)}` : ''}`);
       }
-      const go = await ctx.confirm(`REVOKE masking exemption in ${p.name}\nmember: ${a.member}\ncondition: ${a.condition || '(none — all data)'}`, { name, member: a.member, condition: a.condition, before: exemptions.length });
+      const go = await ctx.confirm(
+        `REVOKE masking exemption in ${p.name}\nmember: ${JSON.stringify(a.member)}\ncondition: ${a.condition ? JSON.stringify(a.condition) : '(none — all data)'}`,
+        { name, member: a.member, condition: a.condition, policy: fingerprint(exemptions) },
+      );
       if (!go.ok) return fail(go.text);
+      if (!(await rereadUnchanged(ctx, p.name, exemptions))) return fail('The masking exemption policy changed after the preview; nothing was written. Look again and retry.');
       await writeExemptions(ctx, name, next);
       return ok({ project: p.name, member: a.member, revoked: a.condition });
     },

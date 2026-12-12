@@ -20,7 +20,7 @@
  * A DISABLED ceiling turns every tool off but whoami: the workspace said no agents.
  */
 
-import { classOf, type MethodClass } from './compat.js';
+import { classOf, compareVersions, type MethodClass } from './compat.js';
 import type { Ceiling } from './serverinfo.js';
 
 export type Tier = 'read' | 'draft' | 'write' | 'admin';
@@ -55,6 +55,23 @@ export function isMutatingMethod(method: string): boolean {
   if (classOf(method) === 'READ') return false;
   return !READ_VERB.test(method.split('/')[1] ?? '');
 }
+
+/**
+ * Bytebase's /mcp checks the request shape of these (approval decisions need a
+ * signed user confirmation; the others accept only a narrow sub-shape). A
+ * token outside /mcp skips those checks, so they are not offered generically.
+ */
+export const SHAPE_GATED: Record<string, string> = {
+  'IssueService/ApproveIssue': 'bytebase_decide_issue (needs the user to confirm in a form)',
+  'IssueService/RejectIssue': 'bytebase_decide_issue (needs the user to confirm in a form)',
+  'ProjectService/UpdateProject': 'the Bytebase UI (or bytebase_set_jit_access for just-in-time access)',
+  'OrgPolicyService/UpdatePolicy': 'the Bytebase UI (or bytebase_grant_masking_exemption / bytebase_set_jit_access)',
+  'SettingService/UpdateSetting': 'the Bytebase UI',
+  'InstanceService/CreateInstance': 'the Bytebase UI',
+  'WorkloadIdentityService/CreateWorkloadIdentity': 'the Bytebase UI',
+  'ProjectService/SetIamPolicy': 'the Bytebase UI',
+  'WorkspaceService/SetIamPolicy': 'the Bytebase UI',
+};
 
 /** The SQL-executing methods: their statement goes through the read-only guard. */
 export const SQL_METHODS = new Set(['SQLService/Query', 'SQLService/Export', 'SQLService/AdminExecute']);
@@ -147,6 +164,22 @@ export function instanceToolTier(name: string): Tier | 'always' {
 }
 
 /** The tier a call_api operation needs (by Bytebase's class of that RPC). */
+/**
+ * Whether the instance's call_api may run this operation here. Before 3.22 the
+ * instance's /mcp has no per-RPC gating and no signed confirmations, so only
+ * READ operations go through it (changes go through bytebase_api_call, which
+ * previews them); shape-gated operations never go through it on such versions.
+ */
+export function instanceCallApiRefusal(operation: string, serverVersion: string | undefined): string | undefined {
+  const governed = Boolean(serverVersion && /^v?\d/.test(serverVersion) && compareVersions(serverVersion, '3.22.0') >= 0);
+  if (governed) return undefined;
+  if (SHAPE_GATED[operation]) return `${operation} is not available through call_api on this Bytebase version; use ${SHAPE_GATED[operation]}.`;
+  if (classOf(operation) !== 'READ') {
+    return `This Bytebase version does not gate call_api for agents, so only read operations go through it. Use bytebase_api_call for ${operation} (it previews the change).`;
+  }
+  return undefined;
+}
+
 export function callApiTier(operationId: unknown): Tier | 'never' {
   const method = normalizeOperation(operationId);
   return method ? tierOf([method]) : 'never';

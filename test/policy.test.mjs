@@ -77,6 +77,13 @@ t('instance unknown is write', policy.instanceToolTier('future_tool') === 'write
 t('call_api FORBIDDEN', policy.callApiTier('ServiceAccountService/CreateServiceAccount') === 'never');
 t('call_api read', policy.callApiTier('/bytebase.v1.DatabaseService/ListDatabases') === 'read');
 
+// --- instance call_api before 3.22 (no per-RPC gating on the instance)
+t('3.20: approve via call_api refused', Boolean(policy.instanceCallApiRefusal('IssueService/ApproveIssue', '3.20.0')));
+t('3.20: write via call_api refused', Boolean(policy.instanceCallApiRefusal('PlanService/CreatePlan', '3.20.0')));
+t('3.20: read via call_api allowed', !policy.instanceCallApiRefusal('DatabaseService/ListDatabases', '3.20.0'));
+t('unknown version fails closed', Boolean(policy.instanceCallApiRefusal('PlanService/CreatePlan', undefined)));
+t('3.25: governed by Bytebase', !policy.instanceCallApiRefusal('IssueService/ApproveIssue', '3.25.1'));
+
 // --- confirmations
 const args = { project: 'p', x: 1 };
 const first = await confirmChange({ tool: 'demo', args, summary: 'do it', mode: 'preview-or-form' });

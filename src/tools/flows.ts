@@ -28,7 +28,11 @@ export async function resolveIssue(catalog: Catalog, ref: string, project?: stri
   const r = ref.trim();
   if (ISSUE_NAME_RE.test(r)) return r;
   const m = /^(?:projects\/)?([^/#\s]+)[/#](\d+)$/.exec(r);
-  if (m) return `projects/${m[1]}/issues/${m[2]}`;
+  if (m) {
+    // The project part may be an id or a title.
+    const p = await catalog.resolveProject(m[1]!).catch(() => undefined);
+    return `${p?.name ?? `projects/${m[1]}`}/issues/${m[2]}`;
+  }
   const url = /\/projects\/([^/]+)\/issues\/(?:[^/]*-)?(\d+)/.exec(r);
   if (url) return `projects/${url[1]}/issues/${url[2]}`;
   if (/^\d+$/.test(r) && project) {
@@ -177,13 +181,15 @@ export function flowTools(cfg: ServerConfig): ToolDef[] {
     tier: 'draft',
     description:
       'Propose a SQL change end to end: drafts the plan, waits for Bytebase\'s plan checks (SQL review, affected rows), ' +
-      'and — only if they pass with no errors — opens the review issue. Returns the check results, the issue, and who ' +
-      'must approve it. Nothing runs until humans approve in Bytebase. If the project uses issue labels, ask the user ' +
-      'which to attach (bytebase_list_issue_labels) before calling.',
+      'and — only if they pass with no errors — opens the review issue, returning the checks, the issue and who must ' +
+      'approve it. When it runs is up to Bytebase: its approval flow and rollout policy. A project with no approval ' +
+      'rule and automatic rollout runs it right after the issue opens, so the issue is opened here only when ' +
+      'BYTEBASE_ALLOW_CHANGES is set; otherwise it stops at a checked draft for bytebase_submit_plan_for_review. ' +
+      'If the project uses issue labels, ask the user which to attach (bytebase_list_issue_labels) first.',
     input: {
       ...create.input,
       labels: z.array(z.string()).optional().describe('Issue labels to attach, if the project uses them.'),
-      submit: z.boolean().optional().describe('Open the review issue when checks pass (default true). false = stop at a checked draft.'),
+      submit: z.boolean().optional().describe('Open the review issue when checks pass (default: only when BYTEBASE_ALLOW_CHANGES is set). false = stop at a checked draft.'),
       allowWarnings: z.boolean().optional().describe('Submit even when checks report warnings (default true; errors always stop).'),
       checksTimeoutSec: z.number().int().min(0).max(300).optional().describe('How long to wait for plan checks (default 60).'),
     },
@@ -209,7 +215,18 @@ export function flowTools(cfg: ServerConfig): ToolDef[] {
       if (summary.warnings.length && allowWarnings === false) {
         return ok({ ...base, submitted: false, note: 'Plan checks reported warnings and allowWarnings is false; review them, then submit.' });
       }
-      if (doSubmit === false) return ok({ ...base, submitted: false, note: 'Checked draft; submit it with bytebase_submit_plan_for_review when ready.' });
+      if (doSubmit === false || (doSubmit === undefined && !cfg.allowChanges)) {
+        return ok({
+          ...base,
+          submitted: false,
+          note:
+            'Checks passed; the plan is a checked draft. Opening the review issue can start the change (Bytebase decides by its approval flow and rollout policy), ' +
+            'so ask the user, then call bytebase_submit_plan_for_review.',
+        });
+      }
+      if (doSubmit === true && !cfg.allowChanges) {
+        return ok({ ...base, submitted: false, note: 'Opening the issue from here needs BYTEBASE_ALLOW_CHANGES; use bytebase_submit_plan_for_review after the user agrees.' });
+      }
 
       ctx.progress(2, 3, 'opening review issue');
       const submitted = await submit.handler({ plan: planName, labels }, ctx);
@@ -218,9 +235,15 @@ export function flowTools(cfg: ServerConfig): ToolDef[] {
       ctx.progress(3, 3, 'done');
       const c = await loadIssueContext(ctx.client, issue.issue).catch(() => undefined);
       const appr = c ? approvalState(c.issue, c.plan) : undefined;
+      const ro = c?.rollout ? summarizeRollout(c.rollout) : undefined;
+      const unattended = appr && (appr.status === 'SKIPPED' || (appr.status === 'APPROVED' && !appr.steps.length));
       return ok({
         ...base,
         submitted: true,
+        ...(unattended
+          ? { warning: 'No approval was required for this issue (approval SKIPPED). It runs as soon as its rollout policy allows — possibly already.' }
+          : {}),
+        ...(ro ? { rollout: ro.state } : {}),
         issue: issue.issue,
         issueUrl: issue.url,
         approval: appr && {

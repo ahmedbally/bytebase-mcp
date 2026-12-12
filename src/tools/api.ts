@@ -16,26 +16,10 @@
 import { z } from 'zod';
 
 import { allRpcs, classOf, rpcInfo, type MethodClass } from '../core/compat.js';
-import { decide, isMutatingMethod, normalizeOperation, SQL_METHODS, tierOf } from '../core/policy.js';
+import { decide, isMutatingMethod, normalizeOperation, SHAPE_GATED, SQL_METHODS, tierOf } from '../core/policy.js';
 import { assertReadOnly } from '../core/sql.js';
 import { defineTool, fail, ok, type ServerConfig, type ToolDef } from './types.js';
 
-/**
- * Bytebase's /mcp checks the request shape of these (approval decisions need a
- * signed user confirmation; the others accept only a narrow sub-shape). A
- * token outside /mcp skips those checks, so they are not offered generically.
- */
-const SHAPE_GATED: Record<string, string> = {
-  'IssueService/ApproveIssue': 'bytebase_decide_issue (needs the user to confirm in a form)',
-  'IssueService/RejectIssue': 'bytebase_decide_issue (needs the user to confirm in a form)',
-  'ProjectService/UpdateProject': 'the Bytebase UI (or bytebase_set_jit_access for just-in-time access)',
-  'OrgPolicyService/UpdatePolicy': 'the Bytebase UI (or the masking exemption tools)',
-  'SettingService/UpdateSetting': 'the Bytebase UI',
-  'InstanceService/CreateInstance': 'the Bytebase UI',
-  'WorkloadIdentityService/CreateWorkloadIdentity': 'the Bytebase UI',
-  'ProjectService/SetIamPolicy': 'bytebase_grant_role / the Bytebase UI',
-  'WorkspaceService/SetIamPolicy': 'the Bytebase UI',
-};
 
 const normalize = normalizeOperation;
 

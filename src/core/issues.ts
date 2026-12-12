@@ -284,7 +284,7 @@ export function diagnose(ctx: IssueContext): Blocker[] {
     out.push({
       kind: 'approval',
       detail: `Waiting for approval step ${appr.steps.findIndex((s) => !s.decision) + 1} of ${appr.steps.length}: role ${appr.nextRole}.`,
-      next: 'Someone with that role approves it (bytebase_decide_issue or the UI).',
+      next: 'Someone with that role approves it in the Bytebase UI (or bytebase_decide_issue, review toolset).',
     });
   } else if (appr.status === 'CHECKING') {
     out.push({ kind: 'approval', detail: 'Bytebase is still finding the approval flow (CHECKING).', next: 'Wait a few seconds.' });
@@ -298,19 +298,19 @@ export function diagnose(ctx: IssueContext): Blocker[] {
       out.push({
         kind: 'rollout',
         detail: `${failed.length} task(s) failed: ${failed.map((t) => t.target ?? t.task).join(', ')}.`,
-        next: 'Read the error with bytebase_task_log, fix, then retry with bytebase_run_tasks (or skip).',
+        next: 'Read the error with bytebase_task_log, fix, then retry with bytebase_run_tasks or skip (rollout toolset), or in the UI.',
       });
     } else if (ro.state === 'RUNNING') {
-      out.push({ kind: 'rollout', detail: 'Tasks are running.', next: 'Follow with bytebase_watch_rollout.' });
+      out.push({ kind: 'rollout', detail: 'Tasks are running.', next: 'Follow with bytebase_watch_rollout (rollout toolset), or in the UI.' });
     } else if (waiting && (issue.status === 'DONE' || !out.some((b) => b.kind === 'approval' || b.kind === 'checks' || b.kind === 'rejected'))) {
       out.push({
         kind: 'rollout',
         detail: `Stage ${waiting.environment ?? waiting.stage} has tasks not started — they wait for someone to run them (manual rollout policy).`,
-        next: 'Run them with bytebase_run_tasks, or in the UI.',
+        next: 'Run them in the UI, or with bytebase_run_tasks (rollout toolset).',
       });
     }
   } else if (plan && !out.length && appr.status === 'APPROVED') {
-    out.push({ kind: 'rollout', detail: 'Approved, but no rollout exists yet.', next: 'Create and run it with bytebase_run_tasks.' });
+    out.push({ kind: 'rollout', detail: 'Approved, but no rollout exists yet.', next: 'Create and run it in the UI, or with bytebase_run_tasks (rollout toolset).' });
   }
   if (!out.length) out.push({ kind: 'none', detail: 'Nothing is blocking it right now.' });
   return out;
