@@ -12,10 +12,10 @@ for (const k of ['BYTEBASE_API_TOKEN', 'BYTEBASE_SERVICE_ACCOUNT', 'BYTEBASE_SER
   delete process.env[k];
 }
 
-const { isMcpTokenRefusal } = await import('../dist/client.js');
-const { versionAtLeast } = await import('../dist/host.js');
-const { isSecureEndpoint, mcpResourceUrl, resourceUrl } = await import('../dist/oauthtoken.js');
-const api = await import('../dist/apitoken.js');
+const { isMcpTokenRefusal } = await import('../dist/core/client.js');
+const { versionAtLeast } = await import('../dist/server/host.js');
+const { isSecureEndpoint, mcpResourceUrl, resourceUrl } = await import('../dist/auth/oauthtoken.js');
+const api = await import('../dist/auth/apitoken.js');
 
 let pass = 0;
 const failures = [];

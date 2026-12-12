@@ -40,7 +40,7 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 
-import { fetchWithProxy } from './http.js';
+import { fetchWithProxy } from '../core/http.js';
 
 /** The OAuth "server URL" the SDK expects: the resource we are authorizing to. */
 export function resourceUrl(): string {

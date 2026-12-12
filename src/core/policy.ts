@@ -1,0 +1,142 @@
+/**
+ * What an agent may do through this server.
+ *
+ * Bytebase classifies every RPC for agents (mcp_method_class): READ, WRITE,
+ * EXCLUDED (workspace administration) and FORBIDDEN (breaks the agent
+ * boundary, e.g. minting credentials). Its own /mcp enforces that, plus the
+ * workspace MCP ceiling. Native tools may run on a token that bypasses /mcp
+ * (service account, browser session, or any token on Bytebase < 3.22), so the
+ * same rules are applied here, never wider than what Bytebase allows agents,
+ * except where the user explicitly opts in:
+ *
+ *   tier    from the RPCs a tool calls          needs
+ *   read    READ only                           —
+ *   draft   plan/issue drafting (reviewed by    workspace ceiling not READ_ONLY
+ *           humans before anything runs)
+ *   write   WRITE                               BYTEBASE_ALLOW_CHANGES + ceiling READ_WRITE/none
+ *   admin   EXCLUDED                            BYTEBASE_ALLOW_ADMIN (+ CHANGES to mutate)
+ *   never   FORBIDDEN or unclassified           —
+ *
+ * A DISABLED ceiling turns every tool off but whoami: the workspace said no agents.
+ */
+
+import { classOf, type MethodClass } from './compat.js';
+import type { Ceiling } from './serverinfo.js';
+
+export type Tier = 'read' | 'draft' | 'write' | 'admin';
+
+export interface PolicyConfig {
+  /** BYTEBASE_ALLOW_WRITE: write SQL in bytebase_query / query_database (0.2 meaning). */
+  allowWriteSql: boolean;
+  /** BYTEBASE_ALLOW_CHANGES: WRITE-class operations (run rollouts, approve, edit access...). */
+  allowChanges: boolean;
+  /** BYTEBASE_ALLOW_ADMIN: EXCLUDED-class operations (workspace administration). */
+  allowAdmin: boolean;
+}
+
+const TRUE = /^(1|true|yes)$/i;
+
+export function policyFromEnv(env: NodeJS.ProcessEnv = process.env): PolicyConfig {
+  return {
+    allowWriteSql: TRUE.test(env.BYTEBASE_ALLOW_WRITE ?? ''),
+    allowChanges: TRUE.test(env.BYTEBASE_ALLOW_CHANGES ?? ''),
+    allowAdmin: TRUE.test(env.BYTEBASE_ALLOW_ADMIN ?? ''),
+  };
+}
+
+/** Methods named like this only read, whatever their serving class. */
+const READ_VERB = /^(Get|List|Search|BatchGet|Check|Preview|Diff|Test)[A-Z]/;
+
+export function isMutatingMethod(method: string): boolean {
+  return !READ_VERB.test(method.split('/')[1] ?? '');
+}
+
+/** The tier a set of RPCs requires, or 'never'. Alternatives ("A|B") count by their strictest. */
+export function tierOf(rpcs: string[]): Tier | 'never' {
+  let tier: Tier = 'read';
+  for (const spec of rpcs) {
+    for (const m of spec.replace(/^\?/, '').split('|')) {
+      const cls: MethodClass | undefined = classOf(m);
+      if (!cls || cls === 'FORBIDDEN') return 'never';
+      if (cls === 'EXCLUDED') tier = 'admin';
+      else if (cls === 'WRITE' && tier !== 'admin') tier = 'write';
+    }
+  }
+  return tier;
+}
+
+export type Decision = { ok: true } | { ok: false; reason: string };
+
+/**
+ * Whether a tool of this tier may run now. `mutating` distinguishes an admin
+ * read (e.g. listing users) from an admin change.
+ */
+export function decide(tier: Tier, mutating: boolean, ceiling: Ceiling, cfg: PolicyConfig): Decision {
+  if (ceiling === 'DISABLED') {
+    return { ok: false, reason: 'MCP is disabled in this Bytebase workspace (Integration > MCP > Access policy).' };
+  }
+  const readOnlyCeiling = ceiling === 'READ_ONLY';
+  const ceilingNote =
+    'the workspace MCP ceiling is READ_ONLY (Integration > MCP > Access policy); a workspace admin can raise it.';
+  switch (tier) {
+    case 'read':
+      return { ok: true };
+    case 'draft':
+      return readOnlyCeiling ? { ok: false, reason: `Drafting changes is off: ${ceilingNote}` } : { ok: true };
+    case 'write':
+      if (!cfg.allowChanges) {
+        return { ok: false, reason: 'Changes are off. Set BYTEBASE_ALLOW_CHANGES=true to allow them (each change is confirmed).' };
+      }
+      return readOnlyCeiling ? { ok: false, reason: `Changes are off: ${ceilingNote}` } : { ok: true };
+    case 'admin':
+      if (!cfg.allowAdmin) {
+        return {
+          ok: false,
+          reason:
+            'This is workspace administration, which Bytebase does not serve to agents by default. ' +
+            'Set BYTEBASE_ALLOW_ADMIN=true to allow it for this server.',
+        };
+      }
+      if (!mutating) return { ok: true };
+      if (!cfg.allowChanges) {
+        return { ok: false, reason: 'Admin changes also need BYTEBASE_ALLOW_CHANGES=true.' };
+      }
+      return readOnlyCeiling ? { ok: false, reason: `Admin changes are off: ${ceilingNote}` } : { ok: true };
+  }
+}
+
+// ---------------------------------------------------------- instance tools
+
+/**
+ * The instance's own tools carry no annotations; their tiers by name. Bytebase
+ * enforces its ceiling and confirmations on them server-side; this layer adds
+ * the package's own default (read-only unless changes are allowed). Unknown
+ * (newer) instance tools count as write.
+ */
+const INSTANCE_TOOL_TIER: Record<string, Tier | 'always'> = {
+  get_schema: 'read',
+  search_api: 'read',
+  get_skill: 'read',
+  get_gitops_workflow: 'read',
+  query_database: 'read', // statement-checked below
+  call_api: 'read', // operation-checked below
+  reauthorize: 'always',
+  propose_database_change: 'draft',
+  request_access_grant: 'write',
+  decide_issue: 'write',
+  grant_masking_exemption: 'write',
+  revoke_masking_exemption: 'write',
+  set_just_in_time_access: 'write',
+  administer_workspace: 'admin',
+};
+
+export function instanceToolTier(name: string): Tier | 'always' {
+  return INSTANCE_TOOL_TIER[name] ?? 'write';
+}
+
+/** The tier a call_api operation needs (by Bytebase's class of that RPC). */
+export function callApiTier(operationId: unknown): Tier | 'never' {
+  if (typeof operationId !== 'string') return 'never';
+  const method = operationId.replace(/^\/?bytebase\.v1\./, '').replace(/^\//, '');
+  return tierOf([method]);
+}

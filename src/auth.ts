@@ -17,9 +17,9 @@
  * opened in whatever browser you point at the printed URL.
  */
 
-import { clearSession, describeApiCredential, getApiToken, sessionFile } from './apitoken.js';
-import { getAccessToken, grantExpiresIn, hasGrant, logout, runLogin } from './oauthtoken.js';
-import { loadDotEnv } from './env.js';
+import { clearSession, describeApiCredential, getApiToken, sessionFile } from './auth/apitoken.js';
+import { getAccessToken, grantExpiresIn, hasGrant, logout, runLogin } from './auth/oauthtoken.js';
+import { loadDotEnv } from './core/env.js';
 
 loadDotEnv();
 
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
 
   if (argv.includes('--status')) process.exit(await status());
   if (argv.includes('--session')) {
-    const { captureBrowserSession } = await import('./browsersession.js');
+    const { captureBrowserSession } = await import('./auth/browsersession.js');
     try {
       await captureBrowserSession(console.log);
       console.log(`Stored at ${sessionFile()}`);

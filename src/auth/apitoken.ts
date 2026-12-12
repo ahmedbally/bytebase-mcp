@@ -26,9 +26,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { fetchWithProxy } from './http.js';
+import { fetchWithProxy } from '../core/http.js';
 import { configDir, resourceUrl, withLock } from './oauthtoken.js';
-import { expiresAtMs } from './jwt.js';
+import { expiresAtMs } from '../core/jwt.js';
 
 export type ApiCredentialKind = 'static' | 'login' | 'session';
 

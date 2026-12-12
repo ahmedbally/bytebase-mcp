@@ -8,6 +8,7 @@
  * Connect for everything — it is what the web UI itself uses.
  */
 
+import { RpcAvailability } from './compat.js';
 import { fetchWithProxy } from './http.js';
 import { packageRoot } from './paths.js';
 
@@ -78,7 +79,17 @@ interface RawResponse {
   staleToken: string;
 }
 
+/** No alternative of a version-dependent call exists on this server. */
+export class UnsupportedOnVersionError extends BytebaseError {
+  constructor(message: string, method: string) {
+    super(message, 0, 'unimplemented', method);
+    this.name = 'UnsupportedOnVersionError';
+  }
+}
+
 export class BytebaseClient {
+  /** What this server's version offers; `version` is set once detected. */
+  readonly availability = new RpcAvailability();
   private readonly baseUrl: string;
   private readonly tokenSource: string | (() => string | Promise<string>);
   private readonly timeoutMs: number;
@@ -93,6 +104,31 @@ export class BytebaseClient {
 
   private get token(): string | Promise<string> {
     return typeof this.tokenSource === 'function' ? this.tokenSource() : this.tokenSource;
+  }
+
+  /**
+   * Version-aware call. `spec` lists alternatives for one operation, newest
+   * name first or in any order ("ChangelogService/ListChangelogs|DatabaseService/ListChangelogs"):
+   * the first one this server's version has is used. If the server answers
+   * that it does not implement it, it is marked missing and the next is tried.
+   */
+  async call<T = any>(spec: string | string[], body: unknown = {}): Promise<T> {
+    const alternatives = Array.isArray(spec) ? spec : spec.split('|');
+    for (;;) {
+      const method = this.availability.pick(alternatives);
+      if (!method) {
+        throw new UnsupportedOnVersionError(this.availability.whyMissing(alternatives), alternatives[0]!);
+      }
+      try {
+        return await this.rpc<T>(method, body);
+      } catch (err) {
+        if (err instanceof BytebaseError && (err.code === 'unimplemented' || err.httpStatus === 404)) {
+          this.availability.markMissing(method);
+          continue;
+        }
+        throw err;
+      }
+    }
   }
 
   async rpc<T = any>(method: string, body: unknown = {}): Promise<T> {

@@ -33,9 +33,9 @@ import {
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 
-import { fetchWithProxy } from './http.js';
-import { getAccessToken, mcpResourceUrl } from './oauthtoken.js';
-import { log, reauthenticate } from './session.js';
+import { fetchWithProxy } from '../core/http.js';
+import { getAccessToken, mcpResourceUrl } from '../auth/oauthtoken.js';
+import { log, reauthenticate } from '../auth/session.js';
 
 /** A person filling a confirmation form can take a while. */
 const LONG_TIMEOUT_MS = 30 * 60 * 1000;
@@ -111,6 +111,11 @@ export class Upstream {
     this.client = client;
     log(`connected to ${mcpResourceUrl()} (${this.serverVersion ?? 'unknown version'})`);
     return client;
+  }
+
+  /** Whether the last listed tools include `name` (false before the first list). */
+  knows(name: string): boolean {
+    return Boolean(this.toolCache?.some((t) => t.name === name));
   }
 
   async listTools(): Promise<Tool[]> {

@@ -19,7 +19,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const { getAccessToken, mcpResourceUrl } = await import('../dist/oauthtoken.js');
+const { getAccessToken, mcpResourceUrl } = await import('../dist/auth/oauthtoken.js');
 
 const token = await getAccessToken();
 const client = new Client({ name: 'bytebase-mcp-sync-tools', version: '0' });
