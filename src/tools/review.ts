@@ -16,6 +16,13 @@ import { defineTool, fail, ok, PLAN_NAME_RE, type ServerConfig, type ToolDef } f
 
 const principalOf = (u: { name?: string; email?: string }) => (u.email ? `users/${u.email}` : (u.name ?? ''));
 
+/** Untrusted text for a confirmation form: one line, no control characters, capped, quoted. */
+export const untrusted = (s: string | undefined, max = 200) =>
+  JSON.stringify((s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim().slice(0, max));
+
+/** Issue types Bytebase's own decide_issue accepts (role grants are refused there too). */
+const DECIDABLE = new Set(['DATABASE_CHANGE', 'ACCESS_GRANT']);
+
 export function reviewTools(cfg: ServerConfig): ToolDef[] {
   const decide = defineTool({
     name: 'bytebase_decide_issue',
@@ -40,20 +47,33 @@ export function reviewTools(cfg: ServerConfig): ToolDef[] {
       if (a.decision === 'approve' && c.issue.creator && c.issue.creator === principalOf(me)) {
         return fail('You created this issue; approving your own change is not done through an agent.');
       }
+      if (c.issue.type && !DECIDABLE.has(c.issue.type)) {
+        return fail(`${c.issue.type} issues are decided in the Bytebase UI, not through an agent.`);
+      }
       if (!appr.nextRole) return fail(`Nothing to ${a.decision}: approval status is ${appr.status}.`);
       const checks = summarizeChecks(c.checks, c.plan);
+      // Trusted fields first; text others wrote (title, comment) last, quoted on one line.
       const summary = [
-        `${a.decision === 'approve' ? 'APPROVE' : 'REJECT'} issue "${c.issue.title}" (${name})`,
+        `${a.decision === 'approve' ? 'APPROVE' : 'REJECT'} ${name}`,
         `as ${me.email ?? me.name}, for approval step role ${appr.nextRole}`,
+        `type: ${c.issue.type ?? 'unknown'}; risk: ${c.issue.riskLevel ?? 'unknown'}`,
         `targets: ${(c.plan?.specs ?? []).flatMap((s) => s.changeDatabaseConfig?.targets ?? []).join(', ') || 'n/a'}`,
         `checks: ${checks.errors.length} error(s), ${checks.warnings.length} warning(s)`,
-        a.comment ? `comment: ${a.comment}` : '',
         issueUrl(cfg.baseUrl, name),
+        `title (written by ${c.issue.creator ?? 'unknown'}): ${untrusted(c.issue.title)}`,
+        a.comment ? `your comment: ${untrusted(a.comment, 500)}` : '',
       ].filter(Boolean).join('\n');
-      const go = await ctx.confirm(summary, { name, decision: a.decision });
+      // Bound to the issue's state: if it changes before the answer, the token no longer matches.
+      const go = await ctx.confirm(summary, { name, decision: a.decision, at: (c.issue as { updateTime?: string }).updateTime, approvers: c.issue.approvers });
       if (!go.ok) return fail(go.text);
       const method = a.decision === 'approve' ? 'IssueService/ApproveIssue' : 'IssueService/RejectIssue';
-      const updated = await ctx.client.rpc<typeof c.issue>(method, { name, comment: a.comment ?? '' });
+      // Re-read: refuse if the issue moved on while the user was deciding.
+      const fresh = await ctx.client.rpc<typeof c.issue & { updateTime?: string }>('IssueService/GetIssue', { name });
+      if ((fresh as { updateTime?: string }).updateTime !== (c.issue as { updateTime?: string }).updateTime) {
+        return fail('The issue changed while you were deciding; look at it again (bytebase_get_issue) and retry.');
+      }
+      const note = 'Decided over MCP; the decision was confirmed in the MCP client.';
+      const updated = await ctx.client.rpc<typeof c.issue>(method, { name, comment: a.comment?.trim() ? `${note}\n\n${a.comment.trim()}` : note });
       return ok({ issue: name, decision: a.decision, approval: approvalState(updated, c.plan) });
     },
   });
