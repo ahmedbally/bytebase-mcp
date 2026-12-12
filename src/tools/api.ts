@@ -16,7 +16,7 @@
 import { z } from 'zod';
 
 import { allRpcs, classOf, rpcInfo, type MethodClass } from '../core/compat.js';
-import { decide, isMutatingMethod, tierOf } from '../core/policy.js';
+import { decide, isMutatingMethod, normalizeOperation, SQL_METHODS, tierOf } from '../core/policy.js';
 import { assertReadOnly } from '../core/sql.js';
 import { defineTool, fail, ok, type ServerConfig, type ToolDef } from './types.js';
 
@@ -37,11 +37,7 @@ const SHAPE_GATED: Record<string, string> = {
   'WorkspaceService/SetIamPolicy': 'the Bytebase UI',
 };
 
-const SQL_METHODS = new Set(['SQLService/Query', 'SQLService/Export', 'SQLService/AdminExecute']);
-
-function normalize(op: string): string {
-  return op.trim().replace(/^\/?(bytebase\.v1\.)?/, '').replace(/^\//, '');
-}
+const normalize = normalizeOperation;
 
 function allowedText(method: string, cls: MethodClass | undefined, cfg: ServerConfig): string {
   if (SHAPE_GATED[method]) return `no (use ${SHAPE_GATED[method]})`;
@@ -49,7 +45,7 @@ function allowedText(method: string, cls: MethodClass | undefined, cfg: ServerCo
   if (tier === 'never') return 'no (Bytebase forbids it for agents)';
   const d = decide(tier, isMutatingMethod(method), 'NONE', cfg);
   if (!d.ok) return `no (${cls === 'EXCLUDED' ? 'set BYTEBASE_ALLOW_ADMIN' : 'set BYTEBASE_ALLOW_CHANGES'})`;
-  return isMutatingMethod(method) ? 'yes, with a confirmed preview' : 'yes';
+  return cls === 'READ' ? 'yes' : 'yes, with a confirmed preview';
 }
 
 export function apiTools(cfg: ServerConfig): ToolDef[] {
@@ -149,7 +145,7 @@ export function apiTools(cfg: ServerConfig): ToolDef[] {
         const guard = assertReadOnly(String(body?.statement ?? ''));
         if (!guard.ok) return fail(`Read-only mode (BYTEBASE_ALLOW_WRITE is off): ${guard.reason}`);
       }
-      if (mutating && tier !== 'read') {
+      if (classOf(method) !== 'READ') {
         void confirm_token; // checked by ctx.confirm against the exact arguments
         const outcome = await ctx.confirm(`Call ${method} with:\n${JSON.stringify(body ?? {}, null, 2)}`);
         if (!outcome.ok) return { content: [{ type: 'text', text: outcome.text }], isError: !outcome.text.startsWith('PREVIEW') };

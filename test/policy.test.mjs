@@ -40,6 +40,22 @@ t('unknown -> never', policy.tierOf(['NopeService/Nope']) === 'never');
 t('optional prefix ignored', policy.tierOf(['?IssueService/GetIssue']) === 'read');
 t('mutating verbs', policy.isMutatingMethod('IssueService/CreateIssue') && !policy.isMutatingMethod('IssueService/ListIssues'));
 
+t('EXCLUDED Get is not a change', !policy.isMutatingMethod('UserService/GetUser'));
+t('Export is a change', policy.isMutatingMethod('SQLService/Export'));
+t('Test* is a change unless READ', policy.isMutatingMethod('SettingService/TestEmailSetting') || policy.tierOf(['SettingService/TestEmailSetting']) === 'never');
+t('normalize op', policy.normalizeOperation('/bytebase.v1.SQLService/Query') === 'SQLService/Query');
+
+// --- ceiling fails closed when unreadable
+{
+  const { ServerInfo } = await import('../dist/core/serverinfo.js');
+  const fake = { rpc: async () => { throw new Error('down'); }, availability: {} };
+  const unknown = new ServerInfo('http://127.0.0.1:1', fake);
+  t('unreadable ceiling, unknown version -> READ_ONLY', (await unknown.getCeiling()) === 'READ_ONLY');
+  const old = new ServerInfo('http://127.0.0.1:1', fake);
+  old.setVersion('3.20.0');
+  t('unreadable ceiling, 3.20 -> NONE', (await old.getCeiling()) === 'NONE');
+}
+
 // --- decisions
 const off = { allowWriteSql: false, allowChanges: false, allowAdmin: false };
 const on = { allowWriteSql: true, allowChanges: true, allowAdmin: true };

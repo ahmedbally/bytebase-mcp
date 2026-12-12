@@ -44,11 +44,23 @@ export function policyFromEnv(env: NodeJS.ProcessEnv = process.env): PolicyConfi
   };
 }
 
-/** Methods named like this only read, whatever their serving class. */
-const READ_VERB = /^(Get|List|Search|BatchGet|Check|Preview|Diff|Test)[A-Z]/;
+/**
+ * Bytebase follows Google's API design: Get/List/Search/BatchGet methods only
+ * read. Anything else of a non-READ class counts as a change. READ-class
+ * methods (by Bytebase's own classification) never do.
+ */
+const READ_VERB = /^(Get|List|Search|BatchGet)[A-Z]/;
 
 export function isMutatingMethod(method: string): boolean {
+  if (classOf(method) === 'READ') return false;
   return !READ_VERB.test(method.split('/')[1] ?? '');
+}
+
+/** The SQL-executing methods: their statement goes through the read-only guard. */
+export const SQL_METHODS = new Set(['SQLService/Query', 'SQLService/Export', 'SQLService/AdminExecute']);
+
+export function normalizeOperation(op: unknown): string {
+  return typeof op === 'string' ? op.trim().replace(/^\/?(bytebase\.v1\.)?/, '').replace(/^\//, '') : '';
 }
 
 /** The tier a set of RPCs requires, or 'never'. Alternatives ("A|B") count by their strictest. */
@@ -136,7 +148,6 @@ export function instanceToolTier(name: string): Tier | 'always' {
 
 /** The tier a call_api operation needs (by Bytebase's class of that RPC). */
 export function callApiTier(operationId: unknown): Tier | 'never' {
-  if (typeof operationId !== 'string') return 'never';
-  const method = operationId.replace(/^\/?bytebase\.v1\./, '').replace(/^\//, '');
-  return tierOf([method]);
+  const method = normalizeOperation(operationId);
+  return method ? tierOf([method]) : 'never';
 }

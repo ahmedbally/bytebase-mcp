@@ -12,6 +12,7 @@
  */
 
 import { BytebaseClient } from './client.js';
+import { compareVersions } from './compat.js';
 import { fetchWithProxy } from './http.js';
 
 export type Ceiling = 'DISABLED' | 'READ_ONLY' | 'READ_WRITE' | 'NONE';
@@ -65,10 +66,15 @@ export class ServerInfo {
     this.client.availability.version = version;
   }
 
+  /** No readable setting: none only on releases before 3.22 (which have no such setting). */
+  private unreadableCeiling(): Ceiling {
+    return this.version && compareVersions(this.version, '3.22.0') < 0 ? 'NONE' : 'READ_ONLY';
+  }
+
   private remember(info: ActuatorInfo): void {
     const cap = info.mcpSetting?.capability;
     const value: Ceiling =
-      cap === 'DISABLED' || cap === 'READ_ONLY' || cap === 'READ_WRITE' ? cap : info.mcpSetting ? 'READ_ONLY' : 'NONE';
+      cap === 'DISABLED' || cap === 'READ_ONLY' || cap === 'READ_WRITE' ? cap : this.unreadableCeiling();
     this.ceiling = { value, at: Date.now() };
   }
 
@@ -77,10 +83,11 @@ export class ServerInfo {
     if (this.ceiling && Date.now() - this.ceiling.at < CEILING_TTL_MS) return this.ceiling.value;
     const info = await this.actuator();
     if (info) {
-      if (info.version && !this.version) this.setVersion(info.version);
+      if (info.version) this.setVersion(info.version);
       this.remember(info);
     } else {
-      this.ceiling = { value: this.ceiling?.value ?? 'NONE', at: Date.now() };
+      // Fail closed: only a version known to predate the setting has no ceiling.
+      this.ceiling = { value: this.ceiling?.value ?? this.unreadableCeiling(), at: Date.now() };
     }
     return this.ceiling!.value;
   }

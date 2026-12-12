@@ -45,6 +45,8 @@ import {
   decide,
   instanceToolTier,
   isMutatingMethod,
+  normalizeOperation,
+  SQL_METHODS,
   tierOf,
   type Tier,
 } from '../core/policy.js';
@@ -333,9 +335,18 @@ export class ToolHost {
         if (!guard.ok) return errorResult(`Read-only mode (BYTEBASE_ALLOW_WRITE is off): ${guard.reason}`);
       }
       if (name === 'call_api') {
-        const tier = callApiTier(args.operationId);
-        const d = tier === 'never' ? { ok: false as const, reason: `${String(args.operationId)} is not available to agents.` } : decide(tier, true, 'NONE', this.opts.cfg);
-        if (tier !== 'read' && !d.ok) return errorResult(d.reason);
+        // Bytebase gates call_api by the operation's class and its ceiling; this
+        // adds the package defaults: changes/admin opt-ins and the SQL guard.
+        const operation = normalizeOperation(args.operationId);
+        const tier = callApiTier(operation);
+        if (tier === 'never') return errorResult(`${operation || 'That operation'} is not available to agents.`);
+        const d = decide(tier, isMutatingMethod(operation), 'NONE', this.opts.cfg);
+        if (!d.ok) return errorResult(d.reason);
+        if (SQL_METHODS.has(operation) && !this.opts.cfg.allowWriteSql) {
+          const body = (args.body ?? {}) as Record<string, unknown>;
+          const guard = assertReadOnly(String(body.statement ?? ''));
+          if (!guard.ok) return errorResult(`Read-only mode (BYTEBASE_ALLOW_WRITE is off): ${guard.reason}`);
+        }
       }
       if (!hasGrant()) {
         return errorResult(`${name} is served by the Bytebase instance and needs the OAuth login first: npm run auth`);
