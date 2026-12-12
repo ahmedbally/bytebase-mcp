@@ -15,7 +15,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const distModule = pathToFileURL(join(root, 'dist', 'oauthtoken.js')).href;
+const distModule = pathToFileURL(join(root, 'dist', 'auth', 'oauthtoken.js')).href;
 
 let passed = 0;
 let failed = 0;

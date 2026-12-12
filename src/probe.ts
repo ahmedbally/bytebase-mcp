@@ -12,10 +12,10 @@
 
 import { existsSync } from 'node:fs';
 
-import { BytebaseClient, BytebaseError } from './client.js';
-import { Catalog } from './catalog.js';
-import { loadDotEnv } from './env.js';
-import { getAccessToken, hasGrant } from './oauthtoken.js';
+import { BytebaseClient, BytebaseError } from './core/client.js';
+import { Catalog } from './core/catalog.js';
+import { loadDotEnv } from './core/env.js';
+import { getAccessToken, hasGrant } from './auth/oauthtoken.js';
 
 loadDotEnv();
 

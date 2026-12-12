@@ -40,17 +40,46 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 
-import { fetchWithProxy } from './http.js';
+import { fetchWithProxy } from '../core/http.js';
 
 /** The OAuth "server URL" the SDK expects: the resource we are authorizing to. */
 export function resourceUrl(): string {
   return (process.env.BYTEBASE_URL ?? '').replace(/\/+$/, '');
 }
 
+/**
+ * The instance's built-in MCP endpoint, which is also the canonical OAuth
+ * resource since Bytebase 3.22.1 (tokens carry it as their audience). Kept
+ * separate from resourceUrl(): that one keys the state file and anchors
+ * authorization-server discovery, and changing it would orphan every grant.
+ */
+export function mcpResourceUrl(): string {
+  return `${resourceUrl()}/mcp`;
+}
+
+/**
+ * OAuth endpoints must be HTTPS, except on the loopback interface (a local
+ * Bytebase in Docker), where plain HTTP never leaves the machine.
+ */
+export function isSecureEndpoint(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'https:') return true;
+    return u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 const CONFIG_DIR = resolve(
   process.env.BYTEBASE_MCP_HOME ?? join(homedir(), '.config', 'bytebase-mcp'),
 );
 const LOCK_DIR = join(CONFIG_DIR, 'token.lock.dir');
+
+/** Directory holding every credential file; shared with apitoken.ts. */
+export function configDir(): string {
+  return CONFIG_DIR;
+}
 /** Stale-lock age after which a crashed holder's lock is broken (ms). */
 const LOCK_STALE_MS = 60_000;
 const CALLBACK_PORT = Number(process.env.BYTEBASE_CALLBACK_PORT ?? 51789);
@@ -109,18 +138,18 @@ function writeState(authorizationServerUrl: string, state: StoredState): void {
  * Cross-process exclusive lock via mkdir — atomic on Windows (NTFS) and
  * POSIX. A stale lock (holder crashed) is broken after LOCK_STALE_MS.
  */
-export async function withLock<T>(fn: () => Promise<T>): Promise<T> {
+export async function withLock<T>(fn: () => Promise<T>, lockDir: string = LOCK_DIR): Promise<T> {
   mkdirSync(CONFIG_DIR, { recursive: true });
   let acquired = false;
   for (let attempt = 0; !acquired; attempt++) {
     try {
-      mkdirSync(LOCK_DIR);
+      mkdirSync(lockDir);
       acquired = true;
     } catch {
       try {
-        const st = statSync(LOCK_DIR);
+        const st = statSync(lockDir);
         if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
-          rmSync(LOCK_DIR, { recursive: true, force: true });
+          rmSync(lockDir, { recursive: true, force: true });
           continue;
         }
       } catch {
@@ -134,7 +163,7 @@ export async function withLock<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } finally {
     try {
-      rmSync(LOCK_DIR, { recursive: true, force: true });
+      rmSync(lockDir, { recursive: true, force: true });
     } catch {
       // Best effort; stale-breaking covers the rest.
     }
@@ -283,7 +312,7 @@ async function discoverAuthorizationServerUrl(): Promise<string> {
     });
     if (res.ok) {
       const meta = (await res.json()) as { authorization_endpoint: string };
-      if (meta.authorization_endpoint && /^https:\/\//i.test(meta.authorization_endpoint)) {
+      if (meta.authorization_endpoint && isSecureEndpoint(meta.authorization_endpoint)) {
         return base;
       }
     }
@@ -304,7 +333,7 @@ async function fetchMetadataForRefresh(authorizationServerUrl: string) {
     grant_types_supported?: string[];
     token_endpoint_auth_methods_supported?: string[];
   };
-  if (!meta.token_endpoint || !/^https:\/\//i.test(meta.token_endpoint)) {
+  if (!meta.token_endpoint || !isSecureEndpoint(meta.token_endpoint)) {
     throw new OAuthError('OAuth metadata has no valid token_endpoint', false);
   }
   return meta;
@@ -348,11 +377,16 @@ export function getAccessToken(stale?: string): Promise<string> {
           return newTokens.access_token!;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          const dead = /invalid_grant|invalid refresh/i.test(msg);
+          const dead = /invalid_grant|invalid refresh|predates MCP resource binding/i.test(msg);
+          // Bytebase 3.22.1+ refuses grants issued by older versions outright;
+          // after an instance upgrade the only repair is a fresh login.
+          const upgraded = /predates MCP resource binding/i.test(msg);
           throw new OAuthError(
-            dead
-              ? `the Bytebase refresh token was rejected. This grant is dead; re-run the login.`
-              : `refresh failed: ${msg}`,
+            upgraded
+              ? `this grant was issued before the Bytebase upgrade to 3.22.1+ and is no longer accepted; re-run the login.`
+              : dead
+                ? `the Bytebase refresh token was rejected. This grant is dead; re-run the login.`
+                : `refresh failed: ${msg}`,
             dead,
           );
         }

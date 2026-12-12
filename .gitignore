@@ -7,3 +7,6 @@ token.json
 token.json.tmp
 token.lock.dir/
 *.bak
+
+# local login debug output
+*.err

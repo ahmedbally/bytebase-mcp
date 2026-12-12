@@ -1,0 +1,43 @@
+name: Bytebase compatibility data
+
+# Weekly: rebuild data/compat.json from the protos of every Bytebase release
+# tag since 3.20.0, and open a PR when a new release added, removed, moved or
+# reclassified an RPC. The server reads this file to pick RPC names per
+# version and to apply Bytebase's per-RPC agent classification.
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Fetch Bytebase tags (blobless)
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/bytebase/bytebase.git "$RUNNER_TEMP/bytebase"
+          git -C "$RUNNER_TEMP/bytebase" fetch --tags --quiet
+
+      - name: Regenerate data/compat.json
+        run: node scripts/gen-compat.mjs "$RUNNER_TEMP/bytebase"
+
+      - name: Open a PR if it changed
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: chore/compat-data
+          commit-message: 'chore(compat): refresh Bytebase RPC data'
+          title: 'chore(compat): refresh Bytebase RPC data'
+          body: |
+            `data/compat.json` regenerated from the latest Bytebase release protos.
+            Check new or reclassified RPCs (e.g. a READ that became WRITE) before merging.
+          add-paths: data/compat.json

@@ -4,7 +4,7 @@
  * refresh token under a cross-process lock).
  */
 
-import { minutesUntilExpiry } from './jwt.js';
+import { minutesUntilExpiry } from '../core/jwt.js';
 import { getAccessToken, hasGrant } from './oauthtoken.js';
 
 export interface TokenSource {

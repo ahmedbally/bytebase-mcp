@@ -2,8 +2,8 @@
  * Pure-logic tests — no network, no token.
  * Run: npm test   (after npm run build)
  */
-import { assertReadOnly } from '../dist/sql.js';
-import { flattenValue, flattenResult } from '../dist/values.js';
+import { assertReadOnly } from '../dist/core/sql.js';
+import { flattenValue, flattenResult } from '../dist/core/values.js';
 
 let pass = 0;
 const failures = [];
