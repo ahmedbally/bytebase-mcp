@@ -1,17 +1,23 @@
 #!/usr/bin/env node
 /**
- * bytebase-mcp — MCP server over the Bytebase Connect-RPC API.
+ * bytebase-mcp — MCP server for Bytebase.
+ *
+ * Two tool sets (host.ts): the native `bytebase_*` tools over the Connect-RPC
+ * API, and the instance's own tools from its built-in /mcp endpoint
+ * (upstream.ts). Native tools authenticate with an API token when one is
+ * configured (apitoken.ts) and with the OAuth token otherwise.
  *
  * stdout is the MCP transport. Never console.log here; diagnostics go to stderr.
  */
 
 import { randomUUID } from 'node:crypto';
 
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
+import { apiCredentialKind, describeApiCredential, getApiToken } from './apitoken.js';
 import { BytebaseClient, BytebaseError } from './client.js';
+import { ToolHost, versionAtLeast } from './host.js';
 import { Catalog } from './catalog.js';
 import { loadDotEnv } from './env.js';
 import { SchemaCache } from './schema.js';
@@ -48,15 +54,37 @@ if (!hasGrant()) {
 // On 401 the client calls reauthenticate() — a locked OAuth refresh, then a
 // single retry. The session extends while you work; nothing runs in the
 // background.
+// Native tools prefer an API token: Bytebase >= 3.22 refuses the OAuth token
+// on the general API. Without one they use the OAuth token (fine before 3.22).
 const client = new BytebaseClient({
   baseUrl: BASE_URL,
-  token: () => tokenSource.get(),
-  reauthorize: reauthenticate,
+  token: async () => (await getApiToken()) ?? tokenSource.get(),
+  reauthorize: async (stale) => {
+    if (apiCredentialKind()) await getApiToken(stale);
+    else await reauthenticate(stale);
+  },
 });
 const catalog = new Catalog(client);
 const schemas = new SchemaCache(client);
 
-const server = new McpServer({ name: 'bytebase-mcp', version: '0.2.2' });
+const TOOL_SETS = (['all', 'native', 'instance'] as const).find((v) => v === process.env.BYTEBASE_TOOLS) ?? 'all';
+
+const server = new ToolHost({
+  name: 'bytebase-mcp',
+  version: '0.3.0',
+  toolSets: TOOL_SETS,
+  nativeInstructions:
+    'bytebase_* tools are this package\'s own: catalog search, read-only-by-default SQL, query history, ' +
+    'and SQL change plans (create, edit, submit for review, close). Databases are referenced as ' +
+    '<environment>/<instance>/<database> or a bare name when unambiguous.',
+  // Hidden only when they cannot work: no API token and an instance that
+  // refuses the OAuth token on its API (>= 3.22). Unknown version -> shown.
+  nativeAvailable: (version) => Boolean(apiCredentialKind()) || !versionAtLeast(version, 3, 22),
+  nativeUnavailableMessage:
+    'This Bytebase version (3.22+) accepts the OAuth token only at /mcp, so the native bytebase_* tools ' +
+    'need an API token: set BYTEBASE_SERVICE_ACCOUNT + BYTEBASE_SERVICE_KEY, or run `npm run auth -- --session`. ' +
+    'Meanwhile use the instance tools (query_database, get_schema, propose_database_change, call_api, ...).',
+});
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
@@ -103,6 +131,7 @@ server.registerTool(
       identity: user.email ?? user.name ?? 'unknown',
       readOnlyMode: !ALLOW_WRITE,
       auth: tokenSource.describe(),
+      apiCredential: describeApiCredential(),
       tokenValidFor: mins === undefined ? 'unknown' : `${mins} min`,
       visibleProjects: projects.map((p) => `${p.title} (${p.id})`),
     });
@@ -794,9 +823,10 @@ server.registerTool(
 
 async function main() {
   const transport = new StdioServerTransport();
-  await server.connect(transport);
+  await server.server.connect(transport);
   process.stderr.write(
-    `bytebase-mcp ready → ${BASE_URL} (${ALLOW_WRITE ? 'WRITES ENABLED' : 'read-only'}, auth: ${tokenSource.describe()})\n`,
+    `bytebase-mcp ready → ${BASE_URL} (${ALLOW_WRITE ? 'WRITES ENABLED' : 'read-only'}, tools: ${TOOL_SETS}, ` +
+      `oauth: ${tokenSource.describe()}, api: ${describeApiCredential()})\n`,
   );
 }
 

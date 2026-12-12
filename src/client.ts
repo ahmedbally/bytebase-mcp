@@ -23,6 +23,32 @@ export class BytebaseError extends Error {
   }
 }
 
+/**
+ * Bytebase >= 3.22 refuses MCP OAuth tokens on the general API
+ * (bytebase/bytebase#21123). Refreshing cannot help — a new OAuth token is
+ * refused the same way — so this is reported, never retried.
+ */
+export class NativeApiRefusedError extends BytebaseError {
+  constructor(method: string, serverMessage: string) {
+    super(
+      `${method}: this Bytebase version accepts the OAuth token only at /mcp ("${serverMessage}"). ` +
+        'Use the instance tools (query_database, get_schema, propose_database_change, call_api, ...), ' +
+        'or give the native tools an API token: set BYTEBASE_SERVICE_ACCOUNT + BYTEBASE_SERVICE_KEY, ' +
+        'or run `npm run auth -- --session` to sign in with a browser session.',
+      401,
+      'unauthenticated',
+      method,
+    );
+    this.name = 'NativeApiRefusedError';
+  }
+}
+
+const MCP_TOKEN_REFUSED = /MCP tokens are only accepted at \/mcp/i;
+
+export function isMcpTokenRefusal(message: unknown): boolean {
+  return typeof message === 'string' && MCP_TOKEN_REFUSED.test(message);
+}
+
 export interface BytebaseClientOptions {
   baseUrl: string;
   /**
@@ -72,6 +98,12 @@ export class BytebaseClient {
   async rpc<T = any>(method: string, body: unknown = {}): Promise<T> {
     let r = await this.send(method, body);
 
+    // Checked before reauthorize: a refresh would burn the single-use refresh
+    // token and come back refused all the same.
+    if (r.status === 401 && isMcpTokenRefusal(r.parsed?.message)) {
+      throw new NativeApiRefusedError(method, r.parsed.message);
+    }
+
     // Self-heal an expired token: reauthorize once with the stale token (so a
     // concurrent refresher in another process is detected instead of burning
     // the single-use refresh token), then retry with the fresh one.
@@ -85,6 +117,9 @@ export class BytebaseClient {
         },
       );
       if (recovered) r = await this.send(method, body);
+      if (r.status === 401 && isMcpTokenRefusal(r.parsed?.message)) {
+        throw new NativeApiRefusedError(method, r.parsed.message);
+      }
     }
 
     if (!r.ok) {
@@ -150,9 +185,9 @@ export class BytebaseClient {
     const base = `${method} failed (HTTP ${status}): ${message}`;
     if (status === 401) {
       return (
-        `${base}\n\nThe OAuth access token could not be refreshed. Run, in ${packageRoot()}:\n` +
-        `  npm run auth\n` +
-        `That starts the PKCE login and stores a fresh 30-day rolling grant.`
+        `${base}\n\nThe access token could not be renewed. Run, in ${packageRoot()}:\n` +
+        `  npm run auth              (OAuth login)\n` +
+        `  npm run auth -- --session (browser session for the native tools)`
       );
     }
     if (status === 403) {
@@ -161,13 +196,15 @@ export class BytebaseClient {
     return base;
   }
 
-  /** Cheap liveness + version probe. Does not require auth. */
+  /** Cheap liveness + version probe; unauthenticated where the server allows it. */
   async actuatorInfo(): Promise<{ version?: string; externalUrl?: string }> {
     const res = await fetchWithProxy(`${this.baseUrl}/v1/actuator/info`, {
       redirect: 'manual',
     });
-    if (!res.ok) throw new BytebaseError(`actuator/info HTTP ${res.status}`, res.status);
-    return (await res.json()) as { version?: string; externalUrl?: string };
+    if (res.ok) return (await res.json()) as { version?: string; externalUrl?: string };
+    // Newer versions require a token on the REST route; the RPC takes ours.
+    if (res.status === 401) return this.rpc('ActuatorService/GetActuatorInfo', {});
+    throw new BytebaseError(`actuator/info HTTP ${res.status}`, res.status);
   }
 
   async currentUser(): Promise<{ name?: string; email?: string }> {

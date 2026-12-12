@@ -21,6 +21,12 @@ function jwtExpiry(token: string): number | undefined {
   }
 }
 
+/** The expiry instant in ms, or undefined if not a decodable JWT. */
+export function expiresAtMs(token: string): number | undefined {
+  const exp = jwtExpiry(token);
+  return exp === undefined ? undefined : exp * 1000;
+}
+
 /** Minutes until expiry — negative once expired, undefined if not a JWT. */
 export function minutesUntilExpiry(token: string): number | undefined {
   const exp = jwtExpiry(token);

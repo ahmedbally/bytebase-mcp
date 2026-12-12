@@ -1,14 +1,15 @@
 {
   "name": "bytebase-mcp",
-  "version": "0.2.2",
-  "description": "MCP server for Bytebase — SQL Editor, schema catalog and change plans over the Connect-RPC API, with OAuth 2.1 (PKCE) and a multi-process-safe rotating refresh token.",
+  "version": "0.3.0",
+  "description": "MCP server for Bytebase: its own SQL Editor, schema catalog and change-plan tools, plus every tool your Bytebase instance's built-in MCP server offers, with OAuth 2.1 (PKCE) and multi-process-safe token rotation.",
   "type": "module",
   "bin": {
     "bytebase-mcp": "dist/index.js"
   },
   "files": [
     "dist",
-        "README.md",
+    "instance-tools.json",
+    "README.md",
     "LICENSE"
   ],
   "engines": {
@@ -23,8 +24,10 @@
     "auth:status": "node dist/auth.js --status",
     "auth:login": "node dist/auth.js --login",
     "auth:logout": "node dist/auth.js --logout",
-    "test": "node test/logic.test.mjs && node test/oauth.test.mjs",
-    "typecheck": "tsc --noEmit"
+    "test": "node test/logic.test.mjs && node test/oauth.test.mjs && node test/hybrid.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "auth:session": "node dist/auth.js --session",
+    "sync-tools": "node scripts/sync-tools.mjs"
   },
   "keywords": [
     "mcp",
@@ -49,7 +52,8 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
     "undici": "^7.29.0",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
